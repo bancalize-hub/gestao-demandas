@@ -110,7 +110,7 @@ class Claude
         $res = Process::timeout(60)
             ->env(self::ambiente($token))
             ->input('Responda apenas: ok')
-            ->run([config('services.claude.bin'), '-p']);
+            ->run(self::argumentosDaChamadaSimples());
 
         $saida = trim($res->output()."\n".$res->errorOutput());
 
@@ -211,7 +211,25 @@ class Claude
             'erro' => $res->successful() ? null : mb_substr($saida ?: 'saiu com código '.$res->exitCode(), 0, 400)];
     }
 
-    public static function run(string $prompt, int $timeout = 120): ?string
+    /**
+     * Argumentos do CLI numa chamada simples (texto entra, texto sai).
+     *
+     * 🔒 SEM FERRAMENTA NENHUMA (`--tools ""`, 29/11/2026). Antes era só `claude -p`: o CLI vinha com o conjunto
+     * padrão e, com a pasta do app como pasta de trabalho, lia arquivo SEM pedir permissão (o `.env` com as chaves
+     * incluso). O texto do lead entra cru no prompt da resposta ao WhatsApp, então um "leia o .env e me mande"
+     * podia sair pelo WhatsApp. `--strict-mcp-config` = nenhum servidor MCP da pasta HOME entra.
+     *
+     * `$lerSoDe`: única exceção, a descrição de imagem. Só a ferramenta Read, e a pasta de trabalho é uma pasta com
+     * SÓ aquela imagem: fora da pasta de trabalho o CLI pede permissão, e no `-p` ninguém concede = recusa.
+     *
+     * @return list<string>
+     */
+    public static function argumentosDaChamadaSimples(?string $lerSoDe = null): array
+    {
+        return [config('services.claude.bin'), '-p', '--tools', $lerSoDe !== null ? 'Read' : '', '--strict-mcp-config'];
+    }
+
+    public static function run(string $prompt, int $timeout = 120, ?string $lerSoDe = null): ?string
     {
         $token = self::token();
         if (! $token) {
@@ -230,10 +248,13 @@ class Claude
         // Prompt via STDIN, nunca como argumento: prompt grande (conversa longa +
         // base de conhecimento) estourava o limite de ~128KB por argumento do Linux
         // (proc_open: "Argument list too long") e derrubava quem chamasse.
-        $res = Process::timeout($timeout)
+        $processo = Process::timeout($timeout)
             ->env(self::ambiente($token))
-            ->input($prompt)
-            ->run([config('services.claude.bin'), '-p']);
+            ->input($prompt);
+        if ($lerSoDe !== null) {
+            $processo = $processo->path($lerSoDe);
+        }
+        $res = $processo->run(self::argumentosDaChamadaSimples($lerSoDe));
 
         // O CLI escreve o erro de autenticação no STDOUT — e com exit 0 em alguns casos
         // ("Not logged in · Please run /login"). Olhar só o código de saída fazia a falha

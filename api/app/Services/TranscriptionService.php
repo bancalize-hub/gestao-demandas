@@ -114,22 +114,26 @@ class TranscriptionService
             str_starts_with($bytes, 'RIFF') => 'webp',
             default => 'jpg',
         };
-        $dir = storage_path('app/vision');
+        // 🔒 Uma pasta SÓ com esta imagem, e ela é a pasta de trabalho do CLI (Claude::run $lerSoDe): a IA lê a
+        // imagem e nada mais (nem o .env, nem a foto de outro cliente). Antes ela rodava na pasta do app.
+        $dir = storage_path('app/vision/msg-'.$message->id);
         if (! is_dir($dir)) {
-            mkdir($dir, 0775, true);
+            mkdir($dir, 0700, true);
         }
-        $path = $dir."/msg-{$message->id}.{$ext}";
+        $arquivo = "imagem.{$ext}";
+        $path = $dir.'/'.$arquivo;
 
         try {
             file_put_contents($path, $bytes);
 
             $out = Claude::run(
-                "Leia a imagem em {$path} e descreva o conteúdo em português, de forma objetiva e completa, "
+                "Leia a imagem no arquivo {$arquivo} (na pasta atual) e descreva o conteúdo em português, de forma objetiva e completa, "
                 .'em um parágrafo. É uma imagem enviada por um cliente em uma conversa de WhatsApp. '
                 .'Se for um documento (ex.: conta de luz/fatura de energia, boleto, contrato, comprovante), '
                 .'extraia os dados principais: emissor/distribuidora, nome do titular, valor total, consumo (kWh), '
                 .'mês de referência e datas. Responda SOMENTE com a descrição, sem preâmbulo.',
-                90
+                90,
+                $dir
             );
 
             $text = trim((string) $out);
@@ -146,6 +150,7 @@ class TranscriptionService
             return null;
         } finally {
             @unlink($path);
+            @rmdir($dir);
         }
     }
 }
